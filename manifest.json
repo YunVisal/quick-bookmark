@@ -3,6 +3,7 @@
     "name": "Quick Bookmarks",
     "version": "0.2.0",
     "description": "Save and sync web pages across devices with one click.",
+    "key": "ineenoakpoldplablddmacbbamkkignl",
     "permissions": [
         "activeTab",
         "storage",
