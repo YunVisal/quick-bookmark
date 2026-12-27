@@ -17,7 +17,6 @@ jobs:
           fetch-depth: 0
 
       - name: Secret Scan (Gitleaks)
-        continue-on-error: true
         uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -27,12 +26,12 @@ jobs:
         run: |
           pip install --quiet semgrep
           semgrep --config p/javascript --config p/typescript --config p/owasp-top-ten \
-            --json -o semgrep.json . || true
+            --json -o /tmp/semgrep.json . || true
 
           python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
           import json
 
-          with open("semgrep.json") as f:
+          with open("/tmp/semgrep.json") as f:
               data = json.load(f)
 
           results = data.get("results", [])
@@ -58,12 +57,12 @@ jobs:
         run: |
           npx --yes web-ext lint --source-dir . \
             --ignore-files "supabase/**" ".github/**" "*.md" "*.zip" \
-            --output json > webext.json || true
+            --output json > /tmp/webext.json || true
 
           python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
           import json
 
-          with open("webext.json") as f:
+          with open("/tmp/webext.json") as f:
               data = json.load(f)
 
           errors = data.get("errors", [])
