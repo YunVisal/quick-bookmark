@@ -1,0 +1,34 @@
+name: Security Scan
+
+on:
+  pull_request:
+  workflow_dispatch: # Lets you trigger a scan manually from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Full git history so Gitleaks checks past commits too
+
+      - name: Secret Scan (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Static Analysis (Semgrep)
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: >-
+            p/javascript
+            p/typescript
+            p/owasp-top-ten
+
+      - name: Extension Lint (web-ext)
+        continue-on-error: true # Firefox-specific warnings won't fail the whole job
+        run: npx --yes web-ext lint --source-dir .
