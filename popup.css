@@ -1,106 +1,214 @@
-* {
+*,
+*::before,
+*::after {
     box-sizing: border-box;
     margin: 0;
     padding: 0;
 }
 
+:root {
+    --bg: #0f172a;
+    --bg-header: #131c31;
+    --surface: #1e293b;
+    --surface-hover: #1e293b;
+    --border: #334155;
+    --text-primary: #f8fafc;
+    --text-secondary: #94a3b8;
+    --text-muted: #64748b;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --focus-ring: rgba(59, 130, 246, 0.35);
+    --saved-bg: rgba(16, 185, 129, 0.14);
+    --saved-text: #34d399;
+    --saved-border: rgba(16, 185, 129, 0.32);
+    --danger-bg: rgba(239, 68, 68, 0.16);
+    --danger-text: #f87171;
+    --danger-border: rgba(239, 68, 68, 0.36);
+}
+
+html,
 body {
     width: 340px;
     max-height: 500px;
-    display: flex;
-    flex-direction: column;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     font-size: 13px;
-    color: #1f2937;
-    background: #ffffff;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
 }
 
+body {
+    display: flex;
+    flex-direction: column;
+}
+
+/* Header */
 .header {
-    padding: 12px 12px 8px;
-    border-bottom: 1px solid #e5e7eb;
+    padding: 12px 12px 10px;
+    background: var(--bg-header);
+    border-bottom: 1px solid var(--border);
 }
 
 .save-btn {
     width: 100%;
-    padding: 9px 12px;
-    border: none;
-    border-radius: 8px;
+    height: 36px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-family: inherit;
     font-size: 13px;
     font-weight: 600;
+    letter-spacing: -0.01em;
     cursor: pointer;
-    background: #2563eb;
+    background: var(--accent);
     color: #ffffff;
-    transition: background 0.15s ease;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
 }
 
 .save-btn:hover:not(:disabled) {
-    background: #1d4ed8;
+    background: var(--accent-hover);
+}
+
+.save-btn:active:not(:disabled) {
+    transform: scale(0.99);
+}
+
+.save-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .save-btn.saved {
-    background: #e0f2fe;
-    color: #0369a1;
-    border: 1px solid #bae6fd;
+    background: var(--saved-bg);
+    color: var(--saved-text);
+    border-color: var(--saved-border);
+    box-shadow: none;
 }
 
-.save-btn.saved:hover:not(:disabled) {
-    background: #fee2e2;
-    color: #b91c1c;
-    border-color: #fecaca;
+.save-btn.saved:hover:not(:disabled),
+.save-btn.saved:focus-visible:not(:disabled) {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+    border-color: var(--danger-border);
 }
 
 .save-btn:disabled {
-    background: #f3f4f6;
-    color: #9ca3af;
+    background: #1e293b;
+    color: var(--text-muted);
+    border-color: var(--border);
+    box-shadow: none;
     cursor: not-allowed;
 }
 
 .status-hint {
     margin-top: 6px;
     font-size: 11px;
-    color: #6b7280;
+    color: var(--text-secondary);
     text-align: center;
 }
 
+[hidden] {
+    display: none !important;
+}
+
+/* Search */
 .search-wrap {
-    padding: 8px 12px;
+    padding: 10px 12px 6px;
+    background: var(--bg);
+}
+
+.search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.search-icon {
+    position: absolute;
+    left: 10px;
+    width: 14px;
+    height: 14px;
+    color: var(--text-muted);
+    pointer-events: none;
 }
 
 .search-input {
     width: 100%;
-    padding: 7px 10px;
-    border: 1px solid #d1d5db;
-    border-radius: 7px;
-    font-size: 12px;
+    height: 32px;
+    padding: 0 10px 0 30px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
     outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.search-input::placeholder {
+    color: var(--text-muted);
+}
+
+.search-input:hover {
+    border-color: #475569;
 }
 
 .search-input:focus {
-    border-color: #2563eb;
-    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
+/* Bookmark List */
 main {
     overflow-y: auto;
     max-height: 360px;
-    padding: 0 6px 8px;
+    padding: 4px 8px 8px;
+}
+
+main::-webkit-scrollbar {
+    width: 5px;
+}
+
+main::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+main::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.25);
+    border-radius: 99px;
+}
+
+main::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.4);
 }
 
 .bookmark-list {
     list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
 
 .bookmark-item {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 7px 6px;
-    border-radius: 6px;
-    transition: background 0.12s ease;
+    gap: 6px;
+    padding: 6px 6px 6px 8px;
+    border-radius: 8px;
+    transition: background-color 0.12s ease;
 }
 
-.bookmark-item:hover {
-    background: #f3f4f6;
+.bookmark-item:hover,
+.bookmark-item:focus-within {
+    background: var(--surface-hover);
 }
 
 .bookmark-link {
@@ -108,32 +216,64 @@ main {
     min-width: 0;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     border: none;
     background: none;
-    padding: 0;
+    padding: 1px 0;
     text-align: left;
     cursor: pointer;
     color: inherit;
+    font-family: inherit;
+    border-radius: 6px;
+}
+
+.bookmark-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
+.favicon-wrap {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    overflow: hidden;
 }
 
 .favicon {
     width: 16px;
     height: 16px;
-    flex-shrink: 0;
-    border-radius: 3px;
+    display: block;
     object-fit: contain;
+}
+
+.favicon-fallback {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: #334155;
+    color: #94a3b8;
+    display: flex;
+    align-items: center;
+    justify-content: center;
 }
 
 .bookmark-meta {
     min-width: 0;
+    flex: 1;
     display: flex;
     flex-direction: column;
+    gap: 1px;
 }
 
 .bookmark-title {
     font-size: 13px;
     font-weight: 500;
+    color: var(--text-primary);
+    letter-spacing: -0.01em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -141,7 +281,7 @@ main {
 
 .bookmark-url {
     font-size: 11px;
-    color: #6b7280;
+    color: var(--text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -149,32 +289,44 @@ main {
 
 .delete-btn {
     flex-shrink: 0;
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
     border: none;
-    border-radius: 4px;
+    border-radius: 6px;
     background: transparent;
-    color: #9ca3af;
+    color: var(--text-muted);
     font-size: 16px;
     line-height: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     cursor: pointer;
-    opacity: 0.7;
-    transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
+    opacity: 0;
+    transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
 
 .bookmark-item:hover .delete-btn,
-.delete-btn:focus {
+.bookmark-item:focus-within .delete-btn,
+.delete-btn:focus-visible {
     opacity: 1;
 }
 
 .delete-btn:hover {
-    background: #fee2e2;
-    color: #b91c1c;
+    background: var(--danger-bg);
+    color: var(--danger-text);
 }
 
+.delete-btn:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px var(--danger-border);
+    background: var(--danger-bg);
+    color: var(--danger-text);
+}
+
+/* Empty State */
 .empty-state {
-    padding: 24px 12px;
+    padding: 36px 16px;
     text-align: center;
-    font-size: 12px;
-    color: #6b7280;
+    font-size: 12.5px;
+    color: var(--text-secondary);
 }

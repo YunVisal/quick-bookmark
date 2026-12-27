@@ -8,6 +8,8 @@ const RESTRICTED_PREFIXES = [
     "view-source:"
 ];
 
+const FALLBACK_FAVICON_SVG = `<div class="favicon-fallback" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 8H13.5M8 2C9.7 3.8 10.5 5.8 10.5 8C10.5 10.2 9.7 12.2 8 14C6.3 12.2 5.5 10.2 5.5 8C5.5 5.8 6.3 3.8 8 2Z" stroke="currentColor" stroke-width="1.2"/></svg></div>`;
+
 const toggleSaveBtn = document.getElementById("toggleSaveBtn");
 const statusHint = document.getElementById("statusHint");
 const searchInput = document.getElementById("searchInput");
@@ -66,6 +68,26 @@ function updateSaveButton() {
     }
 }
 
+function createFaviconElement(favIconUrl) {
+    const favWrap = document.createElement("span");
+    favWrap.className = "favicon-wrap";
+
+    if (!favIconUrl || isRestrictedUrl(favIconUrl)) {
+        favWrap.innerHTML = FALLBACK_FAVICON_SVG;
+        return favWrap;
+    }
+
+    const img = document.createElement("img");
+    img.className = "favicon";
+    img.src = favIconUrl;
+    img.alt = "";
+    img.addEventListener("error", () => {
+        favWrap.innerHTML = FALLBACK_FAVICON_SVG;
+    });
+    favWrap.appendChild(img);
+    return favWrap;
+}
+
 function renderBookmarks() {
     const query = searchInput.value.trim().toLowerCase();
     const filtered = query
@@ -78,11 +100,15 @@ function renderBookmarks() {
 
     bookmarkList.innerHTML = "";
 
+    if (allBookmarks.length === 0) {
+        emptyState.hidden = false;
+        emptyState.textContent = "No bookmarks yet.";
+        return;
+    }
+
     if (filtered.length === 0) {
         emptyState.hidden = false;
-        emptyState.textContent = query
-            ? "No matching bookmarks."
-            : "No bookmarks yet.";
+        emptyState.textContent = "No matching bookmarks.";
         return;
     }
 
@@ -95,23 +121,14 @@ function renderBookmarks() {
         const linkBtn = document.createElement("button");
         linkBtn.className = "bookmark-link";
         linkBtn.type = "button";
-        linkBtn.title = item.url;
+        linkBtn.title = `${item.title || item.url}\n${item.url}`;
         linkBtn.addEventListener("click", () => {
             chrome.tabs.create({ url: item.url });
         });
 
-        if (item.favIconUrl && !isRestrictedUrl(item.favIconUrl)) {
-            const img = document.createElement("img");
-            img.className = "favicon";
-            img.src = item.favIconUrl;
-            img.alt = "";
-            img.addEventListener("error", () => {
-                img.style.visibility = "hidden";
-            });
-            linkBtn.appendChild(img);
-        }
+        const favWrap = createFaviconElement(item.favIconUrl);
 
-        const meta = document.createElement("div");
+        const meta = document.createElement("span");
         meta.className = "bookmark-meta";
 
         const titleEl = document.createElement("span");
@@ -120,17 +137,18 @@ function renderBookmarks() {
 
         const urlEl = document.createElement("span");
         urlEl.className = "bookmark-url";
-        urlEl.textContent = item.url;
+        urlEl.textContent = item.url.replace(/^https?:\/\//, "");
 
         meta.appendChild(titleEl);
         meta.appendChild(urlEl);
+        linkBtn.appendChild(favWrap);
         linkBtn.appendChild(meta);
 
         const deleteBtn = document.createElement("button");
         deleteBtn.className = "delete-btn";
         deleteBtn.type = "button";
         deleteBtn.title = "Delete bookmark";
-        deleteBtn.setAttribute("aria-label", `Delete ${item.title || item.url}`);
+        deleteBtn.setAttribute("aria-label", `Remove ${item.title || item.url}`);
         deleteBtn.textContent = "×";
         deleteBtn.addEventListener("click", async () => {
             allBookmarks = allBookmarks.filter((b) => b.url !== item.url);
