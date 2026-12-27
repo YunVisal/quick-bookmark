@@ -1,12 +1,29 @@
 {
     "manifest_version": 3,
     "name": "Quick Bookmarks",
-    "version": "1.0.0",
-    "description": "Save and view web pages with one click.",
+    "version": "0.2.0",
+    "description": "Save and sync web pages across devices with one click.",
+    "key": "ineenoakpoldplablddmacbbamkkignl",
     "permissions": [
         "activeTab",
-        "storage"
+        "storage",
+        "identity"
     ],
+    "host_permissions": [
+        "https://*.supabase.co/*",
+        "https://www.googleapis.com/*"
+    ],
+    "background": {
+        "service_worker": "background.js"
+    },
+    "oauth2": {
+        "client_id": "1039803263930-qn4a70l316ncgo8l7a5hgjijek82rt2q.apps.googleusercontent.com",
+        "scopes": [
+            "openid",
+            "email",
+            "profile"
+        ]
+    },
     "action": {
         "default_popup": "popup.html",
         "default_title": "Quick Bookmarks"
