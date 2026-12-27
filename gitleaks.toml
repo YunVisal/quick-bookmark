@@ -1,9 +1,9 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "Allow public Supabase anon key in client files"
 paths = [
-  '''^config\.js$''',
-  '''^background\.js$'''
+  '''config\.js$''',
+  '''background\.js$'''
 ]
