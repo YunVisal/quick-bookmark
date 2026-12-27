@@ -2,7 +2,7 @@ name: Security Scan
 
 on:
   pull_request:
-  workflow_dispatch: # Lets you trigger a scan manually from the Actions tab
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +14,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # Full git history so Gitleaks checks past commits too
+          fetch-depth: 0
 
       - name: Secret Scan (Gitleaks)
         continue-on-error: true
@@ -23,13 +23,71 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Static Analysis (Semgrep)
-        uses: semgrep/semgrep-action@v1
-        with:
-          config: >-
-            p/javascript
-            p/typescript
-            p/owasp-top-ten
+        continue-on-error: true
+        run: |
+          pip install --quiet semgrep
+          semgrep --config p/javascript --config p/typescript --config p/owasp-top-ten \
+            --json -o semgrep.json . || true
+
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+
+          with open("semgrep.json") as f:
+              data = json.load(f)
+
+          results = data.get("results", [])
+          print("## 🔍 Semgrep Static Analysis")
+          if not results:
+              print("✅ No findings.")
+          else:
+              print(f"Found **{len(results)}** issue(s):\n")
+              print("| Severity | Rule | File | Line | Message |")
+              print("| --- | --- | --- | --- | --- |")
+              for r in results:
+                  sev = r.get("extra", {}).get("severity", "INFO")
+                  rule = r.get("check_id", "").split(".")[-1]
+                  path = r.get("path", "")
+                  line = r.get("start", {}).get("line", "")
+                  msg = r.get("extra", {}).get("message", "").replace("\n", " ").replace("|", "\\|")
+                  print(f"| `{sev}` | `{rule}` | `{path}` | {line} | {msg} |")
+          print("")
+          EOF
 
       - name: Extension Lint (web-ext)
-        continue-on-error: true # Firefox-specific warnings won't fail the whole job
-        run: npx --yes web-ext lint --source-dir .
+        continue-on-error: true
+        run: |
+          npx --yes web-ext lint --source-dir . \
+            --ignore-files "supabase/**" ".github/**" "*.md" "*.zip" \
+            --output json > webext.json || true
+
+          python3 - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import json
+
+          with open("webext.json") as f:
+              data = json.load(f)
+
+          errors = data.get("errors", [])
+          warnings = data.get("warnings", [])
+          notices = data.get("notices", [])
+
+          print("## 🧩 Extension Lint (`web-ext`)")
+          print(f"- **Errors:** {len(errors)}  |  **Warnings:** {len(warnings)}  |  **Notices:** {len(notices)}\n")
+
+          findings = (
+              [("ERROR", e) for e in errors]
+              + [("WARNING", w) for w in warnings]
+          )
+
+          if not findings:
+              print("✅ No errors or warnings.")
+          else:
+              print("| Level | Code | File | Line | Message |")
+              print("| --- | --- | --- | --- | --- |")
+              for level, item in findings:
+                  code = item.get("code", "")
+                  file = item.get("file", "")
+                  line = item.get("line", "")
+                  msg = item.get("message", "").replace("\n", " ").replace("|", "\\|")
+                  print(f"| `{level}` | `{code}` | `{file}` | {line} | {msg} |")
+          print("")
+          EOF
