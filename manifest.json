@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Quick Bookmarks",
-    "version": "0.3.0",
+    "version": "0.4.0",
     "description": "Save and sync web pages across devices with one click.",
     "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApu9vaHUOp1F9pfA90reHRRGff6aN03IRuSbVrzQMdTiEcZdmqaVnfuoarUjfWv9RLEDMBoMTC80YiFzI0j0OAhjT5Wq58cDWjTh18CjsXeV2lGCuKOlB2mU60KSRKWLg74qh+Aawb+lTcJw/Ld1OSP2qnQIIE+kZ3K3SCEuclB2OdxTx36FLt9TZ3V9QIIrp/7qvK9tETo/JfkAU6IKcnbxn/P0Ef6gyAAKjY93xNY2QL8tgujRvmOfBK2dFVjqO7lHXqE1OZ3N5Rrh+fXs0IITwbGaMw+Ra8iAss+MAaNQgNBL7J2vwKV+CY5Hxni8b1H7RCfSpeXmzOhgjsc8kAQIDAQAB",
     "permissions": [
