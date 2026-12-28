@@ -21,14 +21,19 @@ create table if not exists qbm.bookmarks (
   url text not null,
   title text not null,
   favicon_url text default '',
+  pinned_at timestamptz default null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (user_id, url)
 );
 
--- 4. Index for fast newest-first user queries
+-- 4. Indexes for fast newest-first and pinned user queries
 create index if not exists idx_bookmarks_user_created
   on qbm.bookmarks (user_id, created_at desc);
+
+create index if not exists idx_bookmarks_user_pinned
+  on qbm.bookmarks (user_id, pinned_at desc)
+  where pinned_at is not null;
 
 -- 5. Auto-update updated_at timestamp
 create or replace function qbm.set_updated_at()

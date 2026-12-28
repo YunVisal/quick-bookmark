@@ -69,6 +69,7 @@ function mapRowToLocal(row) {
         url: row.url,
         title: row.title,
         favIconUrl: row.favicon_url || "",
+        pinnedAt: row.pinned_at ? new Date(row.pinned_at).getTime() : null,
         createdAt: new Date(row.created_at).getTime(),
         updatedAt: new Date(row.updated_at || row.created_at).getTime()
     };

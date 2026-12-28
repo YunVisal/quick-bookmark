@@ -69,7 +69,14 @@
         </div>
 
         <main>
-            <ul id="bookmarkList" class="bookmark-list"></ul>
+            <section id="pinnedSection" class="bookmark-section" aria-labelledby="pinnedLabel" hidden>
+                <h2 id="pinnedLabel" class="section-label"></h2>
+                <ul id="pinnedList" class="bookmark-list"></ul>
+            </section>
+            <section id="savedSection" class="bookmark-section" aria-label="Saved bookmarks">
+                <h2 id="savedLabel" class="section-label" hidden></h2>
+                <ul id="bookmarkList" class="bookmark-list"></ul>
+            </section>
             <p id="emptyState" class="empty-state" hidden>No bookmarks yet.</p>
         </main>
 
