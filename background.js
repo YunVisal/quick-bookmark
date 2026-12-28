@@ -1,24 +1,22 @@
-const SUPABASE_URL = "https://wjzjnvwienwwegquwljc.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_jStkp4jqNX8TaLXfb3otsQ_K0bcTK2r";
-const AUTH_FUNCTION_NAME = "exchange-google-token";
+importScripts("config.js", "shared.js");
 
-const SESSION_KEY = "supabase_session";
-const USER_KEY = "auth_user";
-const CACHE_KEY = "bookmarks_cache";
+const { SUPABASE_URL, SUPABASE_ANON_KEY, AUTH_FUNCTION_NAME } = globalThis.APP_CONFIG;
+const {
+    STORAGE_KEYS: { SESSION: SESSION_KEY, USER: USER_KEY, CACHE: CACHE_KEY },
+    normalizeUrl,
+    isBookmarkableUrl,
+    mapRowToLocal,
+    createAuthExpiredError,
+    isAuthExpiredError,
+    extractApiErrorMessage,
+    getGoogleAuthToken
+} = globalThis.QBM_SHARED;
 
 const MENU_SAVE_PAGE_ID = "qbm-save-page";
 const MENU_SAVE_LINK_ID = "qbm-save-link";
 const CMD_SAVE_PAGE = "save-current-page";
 
 const HTTP_URL_PATTERNS = ["http://*/*", "https://*/*"];
-const RESTRICTED_PREFIXES = [
-    "chrome://",
-    "edge://",
-    "about:",
-    "chrome-extension://",
-    "devtools://",
-    "view-source:"
-];
 
 const DEFAULT_ACTION_TITLE = "Quick Bookmarks";
 const SAVED_ACTION_TITLE = "Saved in Quick Bookmarks";
@@ -31,12 +29,6 @@ const BADGE_COLORS = {
 
 const badgeResetTimers = new Map();
 let refreshPromise = null;
-
-function createAuthExpiredError(message = "Session expired — please sign in again.") {
-    const err = new Error(message);
-    err.code = "AUTH_EXPIRED";
-    return err;
-}
 
 async function refreshSession({ failedToken = null } = {}) {
     if (refreshPromise) return refreshPromise;
@@ -76,12 +68,7 @@ async function refreshSession({ failedToken = null } = {}) {
         }
 
         if (!res.ok) {
-            let errText = `Token refresh failed (${res.status})`;
-            try {
-                const data = await res.json();
-                errText = data.error_description || data.message || data.error || errText;
-            } catch (_) { }
-            throw new Error(errText);
+            throw new Error(await extractApiErrorMessage(res, `Token refresh failed (${res.status})`));
         }
 
         const data = await res.json();
@@ -139,24 +126,6 @@ async function fetchWithAuth(url, options = {}) {
     });
 }
 
-function normalizeUrl(url = "") {
-    return url.trim();
-}
-
-function isBookmarkableUrl(url = "") {
-    const normalized = normalizeUrl(url);
-    if (!normalized) return false;
-    if (RESTRICTED_PREFIXES.some((p) => normalized.toLowerCase().startsWith(p))) {
-        return false;
-    }
-    try {
-        const parsed = new URL(normalized);
-        return parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch (_) {
-        return false;
-    }
-}
-
 function deriveLinkTitle(linkUrl, selectionText) {
     const selected = (selectionText || "").trim();
     if (selected) return selected;
@@ -169,18 +138,6 @@ function deriveLinkTitle(linkUrl, selectionText) {
     } catch (_) {
         return linkUrl;
     }
-}
-
-function mapRowToLocal(row) {
-    return {
-        id: row.id,
-        url: row.url,
-        title: row.title,
-        favIconUrl: row.favicon_url || "",
-        pinnedAt: row.pinned_at ? new Date(row.pinned_at).getTime() : null,
-        createdAt: new Date(row.created_at).getTime(),
-        updatedAt: new Date(row.updated_at || row.created_at).getTime()
-    };
 }
 
 function applyBadge(tabId, { text, color, title }) {
@@ -372,13 +329,8 @@ async function saveBookmarkBackground({ url, title, favIconUrl = "", tabId }) {
         }
 
         if (!res.ok) {
-            let errMsg = "Save failed — try again";
-            try {
-                const data = await res.json();
-                if (data?.message || data?.error) {
-                    errMsg = `Save failed: ${data.message || data.error}`;
-                }
-            } catch (_) { }
+            const detail = await extractApiErrorMessage(res);
+            const errMsg = detail ? `Save failed: ${detail}` : "Save failed — try again";
             flashBadge("!", BADGE_COLORS.error, errMsg, tabId);
             return;
         }
@@ -392,7 +344,7 @@ async function saveBookmarkBackground({ url, title, favIconUrl = "", tabId }) {
             await fetchAndCacheExistingBookmark(user, normalizedUrl);
         }
     } catch (err) {
-        if (err?.code === "AUTH_EXPIRED") {
+        if (isAuthExpiredError(err)) {
             flashBadge("!", BADGE_COLORS.error, "Session expired — sign in to save", tabId);
             await tryOpenPopup();
             return;
@@ -496,18 +448,6 @@ chrome.commands.onCommand.addListener(async (command) => {
         tabId: tab.id
     });
 });
-
-function getGoogleAuthToken(interactive = true) {
-    return new Promise((resolve, reject) => {
-        chrome.identity.getAuthToken({ interactive }, (token) => {
-            if (chrome.runtime.lastError || !token) {
-                reject(new Error(chrome.runtime.lastError?.message || "Could not get browser account token."));
-                return;
-            }
-            resolve(token);
-        });
-    });
-}
 
 async function handleSignIn() {
     const accessToken = await getGoogleAuthToken(true);

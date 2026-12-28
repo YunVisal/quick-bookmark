@@ -20,6 +20,7 @@ jobs:
           zip -r quick-bookmarks-${{ github.ref_name }}.zip \
             manifest.json \
             config.js \
+            shared.js \
             background.js \
             popup.html \
             popup.css \
@@ -28,7 +29,7 @@ jobs:
       - name: Package Chrome Web Store release (without key)
         run: |
           mkdir -p /tmp/store-pkg
-          cp manifest.json config.js background.js popup.html popup.css popup.js /tmp/store-pkg/
+          cp manifest.json config.js shared.js background.js popup.html popup.css popup.js /tmp/store-pkg/
           jq 'del(.key)' manifest.json > /tmp/store-pkg/manifest.json
           (cd /tmp/store-pkg && zip -r "$GITHUB_WORKSPACE/quick-bookmarks-${{ github.ref_name }}-store.zip" .)
 
