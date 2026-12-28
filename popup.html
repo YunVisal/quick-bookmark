@@ -56,12 +56,29 @@
                 <input id="searchInput" class="search-input" type="search" placeholder="Search bookmarks..."
                     autocomplete="off" aria-label="Search bookmarks" />
             </div>
+            <div class="list-toolbar">
+                <span id="bookmarkCount" class="bookmark-count"></span>
+                <button id="syncBtn" class="sync-btn" type="button" title="Sync bookmarks">
+                    <svg class="sync-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                        <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9L13.5 5.5M13.5 2.5v3h-3"
+                            stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span id="syncBtnLabel" class="sync-label">Sync</span>
+                </button>
+            </div>
         </div>
 
         <main>
             <ul id="bookmarkList" class="bookmark-list"></ul>
             <p id="emptyState" class="empty-state" hidden>No bookmarks yet.</p>
         </main>
+
+        <div id="toast" class="toast" role="status" aria-live="polite" hidden>
+            <span id="toastMessage" class="toast-message"></span>
+            <button id="toastActionBtn" class="toast-action-btn" type="button" hidden></button>
+            <button id="toastDismissBtn" class="toast-dismiss-btn" type="button"
+                aria-label="Dismiss notification">×</button>
+        </div>
     </div>
 
     <script src="config.js"></script>

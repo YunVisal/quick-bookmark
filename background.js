@@ -21,6 +21,7 @@ const RESTRICTED_PREFIXES = [
 ];
 
 const DEFAULT_ACTION_TITLE = "Quick Bookmarks";
+const SAVED_ACTION_TITLE = "Saved in Quick Bookmarks";
 const BADGE_DURATION_MS = 2500;
 const BADGE_COLORS = {
     saved: "#10b981",
@@ -28,7 +29,7 @@ const BADGE_COLORS = {
     error: "#ef4444"
 };
 
-let badgeResetTimer = null;
+const badgeResetTimers = new Map();
 
 function normalizeUrl(url = "") {
     return url.trim();
@@ -73,22 +74,138 @@ function mapRowToLocal(row) {
     };
 }
 
-function flashBadge(text, color, title) {
-    if (badgeResetTimer) {
-        clearTimeout(badgeResetTimer);
-        badgeResetTimer = null;
+function applyBadge(tabId, { text, color, title }) {
+    const scope = typeof tabId === "number" ? { tabId } : {};
+
+    if (color) {
+        chrome.action.setBadgeBackgroundColor({ ...scope, color });
+        chrome.action.setBadgeTextColor?.({ ...scope, color: "#ffffff" });
+    }
+    chrome.action.setBadgeText({ ...scope, text });
+    chrome.action.setTitle({ ...scope, title });
+}
+
+function clearBadgeTimer(tabId) {
+    const key = typeof tabId === "number" ? tabId : null;
+    const existing = badgeResetTimers.get(key);
+    if (existing) {
+        clearTimeout(existing);
+        badgeResetTimers.delete(key);
+    }
+}
+
+function isUrlSavedInStorage(stored, url) {
+    const session = stored[SESSION_KEY];
+    const user = stored[USER_KEY];
+    if (!session?.access_token || !user?.id) return false;
+
+    const normalized = normalizeUrl(url);
+    if (!isBookmarkableUrl(normalized)) return false;
+
+    const cached = stored[CACHE_KEY];
+    return Array.isArray(cached) && cached.some((item) => normalizeUrl(item?.url) === normalized);
+}
+
+async function updateTabBadge(tabId, { url, force = false } = {}) {
+    if (typeof tabId !== "number") return;
+
+    if (force) {
+        clearBadgeTimer(tabId);
+    } else if (badgeResetTimers.has(tabId)) {
+        return;
     }
 
-    chrome.action.setBadgeBackgroundColor({ color });
-    chrome.action.setBadgeTextColor?.({ color: "#ffffff" });
-    chrome.action.setBadgeText({ text });
-    chrome.action.setTitle({ title });
+    let tabUrl = url;
+    if (typeof tabUrl !== "string") {
+        try {
+            const tab = await chrome.tabs.get(tabId);
+            tabUrl = tab?.url || "";
+        } catch (_) {
+            // Tab was closed before lookup finished.
+            return;
+        }
+    }
 
-    badgeResetTimer = setTimeout(() => {
-        chrome.action.setBadgeText({ text: "" });
-        chrome.action.setTitle({ title: DEFAULT_ACTION_TITLE });
-        badgeResetTimer = null;
+    const stored = await chrome.storage.local.get([SESSION_KEY, USER_KEY, CACHE_KEY]);
+
+    // Bail out if a flash started while we were awaiting storage/tab lookup.
+    if (!force && badgeResetTimers.has(tabId)) {
+        return;
+    }
+
+    if (isUrlSavedInStorage(stored, tabUrl)) {
+        applyBadge(tabId, {
+            text: "✓",
+            color: BADGE_COLORS.saved,
+            title: SAVED_ACTION_TITLE
+        });
+    } else {
+        applyBadge(tabId, {
+            text: "",
+            title: DEFAULT_ACTION_TITLE
+        });
+    }
+}
+
+async function updateActiveTabBadge({ force = false } = {}) {
+    try {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (typeof tab?.id === "number") {
+            await updateTabBadge(tab.id, { url: tab.url, force });
+        }
+    } catch (_) { }
+}
+
+function flashBadge(text, color, title, tabId) {
+    const key = typeof tabId === "number" ? tabId : null;
+    clearBadgeTimer(tabId);
+
+    applyBadge(tabId, { text, color, title });
+
+    const timer = setTimeout(() => {
+        badgeResetTimers.delete(key);
+        if (typeof tabId === "number") {
+            updateTabBadge(tabId, { force: true });
+        } else {
+            applyBadge(undefined, { text: "", title: DEFAULT_ACTION_TITLE });
+        }
     }, BADGE_DURATION_MS);
+
+    badgeResetTimers.set(key, timer);
+}
+
+async function cacheSavedBookmark(row) {
+    const saved = mapRowToLocal(row);
+    const normalizedUrl = normalizeUrl(saved.url);
+    const latest = await chrome.storage.local.get(CACHE_KEY);
+    const cached = Array.isArray(latest[CACHE_KEY]) ? latest[CACHE_KEY] : [];
+    const nextCache = [
+        saved,
+        ...cached.filter((item) => normalizeUrl(item.url) !== normalizedUrl)
+    ];
+    await chrome.storage.local.set({ [CACHE_KEY]: nextCache });
+}
+
+async function fetchAndCacheExistingBookmark(session, user, normalizedUrl) {
+    try {
+        const res = await fetch(
+            `${SUPABASE_URL}/rest/v1/bookmarks?user_id=eq.${encodeURIComponent(user.id)}&url=eq.${encodeURIComponent(normalizedUrl)}&select=*&limit=1`,
+            {
+                method: "GET",
+                headers: {
+                    apikey: SUPABASE_ANON_KEY,
+                    "Accept-Profile": "qbm",
+                    Authorization: `Bearer ${session.access_token}`
+                }
+            }
+        );
+        if (!res.ok) return;
+
+        const rows = await res.json();
+        if (Array.isArray(rows) && rows.length > 0) {
+            await cacheSavedBookmark(rows[0]);
+        }
+    } catch (_) { }
 }
 
 async function tryOpenPopup() {
@@ -100,19 +217,19 @@ async function tryOpenPopup() {
     }
 }
 
-async function saveBookmarkBackground({ url, title, favIconUrl = "" }) {
+async function saveBookmarkBackground({ url, title, favIconUrl = "", tabId }) {
     const normalizedUrl = normalizeUrl(url);
     if (!isBookmarkableUrl(normalizedUrl)) {
-        flashBadge("!", BADGE_COLORS.error, "Can't bookmark this page");
+        flashBadge("!", BADGE_COLORS.error, "Can't bookmark this page", tabId);
         return;
     }
 
-    const stored = await chrome.storage.local.get([SESSION_KEY, USER_KEY, CACHE_KEY]);
+    const stored = await chrome.storage.local.get([SESSION_KEY, USER_KEY]);
     const session = stored[SESSION_KEY];
     const user = stored[USER_KEY];
 
     if (!session?.access_token || !user?.id) {
-        flashBadge("!", BADGE_COLORS.error, "Sign in to Quick Bookmarks to save");
+        flashBadge("!", BADGE_COLORS.error, "Sign in to Quick Bookmarks to save", tabId);
         await tryOpenPopup();
         return;
     }
@@ -142,7 +259,7 @@ async function saveBookmarkBackground({ url, title, favIconUrl = "" }) {
         );
 
         if (res.status === 401) {
-            flashBadge("!", BADGE_COLORS.error, "Session expired — sign in to save");
+            flashBadge("!", BADGE_COLORS.error, "Session expired — sign in to save", tabId);
             await tryOpenPopup();
             return;
         }
@@ -155,25 +272,20 @@ async function saveBookmarkBackground({ url, title, favIconUrl = "" }) {
                     errMsg = `Save failed: ${data.message || data.error}`;
                 }
             } catch (_) { }
-            flashBadge("!", BADGE_COLORS.error, errMsg);
+            flashBadge("!", BADGE_COLORS.error, errMsg, tabId);
             return;
         }
 
         const rows = await res.json();
         if (Array.isArray(rows) && rows.length > 0) {
-            const saved = mapRowToLocal(rows[0]);
-            const cached = Array.isArray(stored[CACHE_KEY]) ? stored[CACHE_KEY] : [];
-            const nextCache = [
-                saved,
-                ...cached.filter((item) => normalizeUrl(item.url) !== normalizedUrl)
-            ];
-            await chrome.storage.local.set({ [CACHE_KEY]: nextCache });
-            flashBadge("✓", BADGE_COLORS.saved, "Saved to Quick Bookmarks");
+            await cacheSavedBookmark(rows[0]);
+            flashBadge("✓", BADGE_COLORS.saved, "Saved to Quick Bookmarks", tabId);
         } else {
-            flashBadge("•", BADGE_COLORS.exists, "Already saved in Quick Bookmarks");
+            flashBadge("•", BADGE_COLORS.exists, "Already saved in Quick Bookmarks", tabId);
+            await fetchAndCacheExistingBookmark(session, user, normalizedUrl);
         }
     } catch (_) {
-        flashBadge("!", BADGE_COLORS.error, "Save failed — check connection");
+        flashBadge("!", BADGE_COLORS.error, "Save failed — check connection", tabId);
     }
 }
 
@@ -206,6 +318,34 @@ function setupContextMenus() {
 
 chrome.runtime.onInstalled.addListener(() => {
     setupContextMenus();
+    updateActiveTabBadge({ force: true });
+});
+
+chrome.runtime.onStartup.addListener(() => {
+    updateActiveTabBadge({ force: true });
+});
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+    updateTabBadge(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.url) {
+        updateTabBadge(tabId, { url: changeInfo.url, force: true });
+    } else if (changeInfo.status === "complete") {
+        updateTabBadge(tabId, { url: tab?.url });
+    }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+    clearBadgeTimer(tabId);
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    if (changes[CACHE_KEY] || changes[SESSION_KEY] || changes[USER_KEY]) {
+        updateActiveTabBadge();
+    }
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -214,14 +354,16 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         saveBookmarkBackground({
             url: pageUrl,
             title: tab?.title || pageUrl,
-            favIconUrl: tab?.favIconUrl || ""
+            favIconUrl: tab?.favIconUrl || "",
+            tabId: tab?.id
         });
     } else if (info.menuItemId === MENU_SAVE_LINK_ID) {
         const linkUrl = info.linkUrl || "";
         saveBookmarkBackground({
             url: linkUrl,
             title: deriveLinkTitle(linkUrl, info.selectionText),
-            favIconUrl: ""
+            favIconUrl: "",
+            tabId: tab?.id
         });
     }
 });
@@ -231,14 +373,15 @@ chrome.commands.onCommand.addListener(async (command) => {
 
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.url) {
-        flashBadge("!", BADGE_COLORS.error, "Can't bookmark this page");
+        flashBadge("!", BADGE_COLORS.error, "Can't bookmark this page", tab?.id);
         return;
     }
 
     await saveBookmarkBackground({
         url: tab.url,
         title: tab.title || tab.url,
-        favIconUrl: tab.favIconUrl || ""
+        favIconUrl: tab.favIconUrl || "",
+        tabId: tab.id
     });
 });
 
