@@ -16,6 +16,8 @@ const RESTRICTED_PREFIXES = [
 
 const FALLBACK_FAVICON_SVG = `<div class="favicon-fallback" aria-hidden="true"><svg width="11" height="11" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 8H13.5M8 2C9.7 3.8 10.5 5.8 10.5 8C10.5 10.2 9.7 12.2 8 14C6.3 12.2 5.5 10.2 5.5 8C5.5 5.8 6.3 3.8 8 2Z" stroke="currentColor" stroke-width="1.2"/></svg></div>`;
 const EDIT_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M11.6 2.4a1.4 1.4 0 0 1 2 2L5.5 12.5 2.5 13.5l1-3L11.6 2.4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+const PIN_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 2.5h5V4l-1 1v2.5l2 2v1h-7v-1l2-2V5l-1-1V2.5Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M8 10.5V14" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>`;
+const PIN_FILLED_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M5.5 2.5h5V4l-1 1v2.5l2 2v1h-7v-1l2-2V5l-1-1V2.5Z" fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M8 10.5V14" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>`;
 
 const TOAST_DURATION = {
     info: 2500,
@@ -42,6 +44,11 @@ const searchInput = document.getElementById("searchInput");
 const bookmarkCount = document.getElementById("bookmarkCount");
 const syncBtn = document.getElementById("syncBtn");
 const syncBtnLabel = document.getElementById("syncBtnLabel");
+const pinnedSection = document.getElementById("pinnedSection");
+const pinnedLabel = document.getElementById("pinnedLabel");
+const pinnedList = document.getElementById("pinnedList");
+const savedSection = document.getElementById("savedSection");
+const savedLabel = document.getElementById("savedLabel");
 const bookmarkList = document.getElementById("bookmarkList");
 const emptyState = document.getElementById("emptyState");
 const toast = document.getElementById("toast");
@@ -65,6 +72,8 @@ let toastActionFn = null;
 let toastUndoToken = null;
 let deleteSeq = 0;
 const undoneDeleteTokens = new Set();
+let pinSeq = 0;
+const latestPinTokenByUrl = new Map();
 
 function normalizeUrl(url = "") {
     return url.trim();
@@ -233,6 +242,7 @@ function mapRowToLocal(row) {
         url: row.url,
         title: row.title,
         favIconUrl: row.favicon_url || "",
+        pinnedAt: row.pinned_at ? new Date(row.pinned_at).getTime() : null,
         createdAt: new Date(row.created_at).getTime(),
         updatedAt: new Date(row.updated_at || row.created_at).getTime()
     };
@@ -303,6 +313,7 @@ async function upsertBookmarkCloud(entry) {
                 url: entry.url,
                 title: entry.title,
                 favicon_url: entry.favIconUrl || "",
+                pinned_at: entry.pinnedAt ? new Date(entry.pinnedAt).toISOString() : null,
                 created_at: new Date(entry.createdAt).toISOString()
             }
         ])
@@ -324,6 +335,75 @@ async function updateBookmarkTitleCloud(url, title) {
         throw new Error("Bookmark not found — sync to refresh");
     }
     return mapRowToLocal(rows[0]);
+}
+
+async function updateBookmarkPinCloud(url, pinnedAt) {
+    const encodedUrl = encodeURIComponent(url);
+    const rows = await supabaseRequest(
+        `/rest/v1/bookmarks?user_id=eq.${currentUser.id}&url=eq.${encodedUrl}`,
+        {
+            method: "PATCH",
+            headers: { Prefer: "return=representation" },
+            body: JSON.stringify({
+                pinned_at: pinnedAt ? new Date(pinnedAt).toISOString() : null
+            })
+        }
+    );
+    if (!Array.isArray(rows) || rows.length === 0) {
+        throw new Error("Bookmark not found — sync to refresh");
+    }
+    return mapRowToLocal(rows[0]);
+}
+
+async function togglePinBookmark(item) {
+    const targetUrl = normalizeUrl(item.url);
+    const prevPinnedAt = item.pinnedAt || null;
+    const prevUpdatedAt = item.updatedAt;
+    const wasPinned = Boolean(prevPinnedAt);
+    const nextPinnedAt = wasPinned ? null : Date.now();
+    const token = ++pinSeq;
+
+    latestPinTokenByUrl.set(targetUrl, token);
+
+    allBookmarks = allBookmarks.map((b) =>
+        normalizeUrl(b.url) === targetUrl
+            ? { ...b, pinnedAt: nextPinnedAt, updatedAt: Date.now() }
+            : b
+    );
+    await saveCache();
+    renderBookmarks();
+
+    try {
+        showSyncError("");
+        const updated = await updateBookmarkPinCloud(item.url, nextPinnedAt);
+        if (latestPinTokenByUrl.get(targetUrl) !== token) return;
+        allBookmarks = allBookmarks.map((b) =>
+            normalizeUrl(b.url) === targetUrl ? updated : b
+        );
+        await saveCache();
+        renderBookmarks();
+        showToast(wasPinned ? "Unpinned" : "Pinned", {
+            variant: "success",
+            duration: TOAST_DURATION.success
+        });
+    } catch (err) {
+        if (latestPinTokenByUrl.get(targetUrl) !== token) return;
+        allBookmarks = allBookmarks.map((b) =>
+            normalizeUrl(b.url) === targetUrl
+                ? { ...b, pinnedAt: prevPinnedAt, updatedAt: prevUpdatedAt }
+                : b
+        );
+        await saveCache();
+        renderBookmarks();
+        showToast(`${wasPinned ? "Unpin" : "Pin"} failed: ${err.message}`, {
+            variant: "error",
+            duration: TOAST_DURATION.error
+        });
+    } finally {
+        if (latestPinTokenByUrl.get(targetUrl) === token) {
+            latestPinTokenByUrl.delete(targetUrl);
+        }
+    }
 }
 
 async function deleteBookmarkCloud(url) {
@@ -578,6 +658,169 @@ function createFaviconElement(favIconUrl) {
     return favWrap;
 }
 
+function createBookmarkItemElement(item) {
+    const li = document.createElement("li");
+    const isEditing = editingUrl !== null && normalizeUrl(editingUrl) === normalizeUrl(item.url);
+    const isPinned = Boolean(item.pinnedAt);
+    li.className = isEditing ? "bookmark-item editing" : "bookmark-item";
+
+    const favWrap = createFaviconElement(item.favIconUrl);
+
+    if (isEditing) {
+        const editWrap = document.createElement("div");
+        editWrap.className = "bookmark-edit-wrap";
+
+        const fields = document.createElement("div");
+        fields.className = "bookmark-edit-fields";
+
+        const input = document.createElement("input");
+        input.className = "bookmark-edit-input";
+        input.type = "text";
+        input.value = item.title || item.url;
+        input.setAttribute("aria-label", "Edit bookmark title");
+
+        const urlEl = document.createElement("span");
+        urlEl.className = "bookmark-url";
+        urlEl.textContent = item.url.replace(/^https?:\/\//, "");
+
+        const editActions = document.createElement("div");
+        editActions.className = "bookmark-edit-actions";
+
+        const confirmBtn = document.createElement("button");
+        confirmBtn.className = "icon-btn confirm-btn";
+        confirmBtn.type = "button";
+        confirmBtn.title = "Save title";
+        confirmBtn.setAttribute("aria-label", "Save title");
+        confirmBtn.textContent = "✓";
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.className = "icon-btn cancel-btn";
+        cancelBtn.type = "button";
+        cancelBtn.title = "Cancel edit";
+        cancelBtn.setAttribute("aria-label", "Cancel edit");
+        cancelBtn.textContent = "×";
+
+        let finalized = false;
+        const saveEdit = () => {
+            if (finalized) return;
+            finalized = true;
+            commitTitleEdit(item, input.value);
+        };
+        const cancelEdit = () => {
+            if (finalized) return;
+            finalized = true;
+            editingUrl = null;
+            updateSyncButtonState();
+            renderBookmarks();
+        };
+
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+                e.preventDefault();
+                saveEdit();
+            } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                cancelEdit();
+            }
+        });
+
+        input.addEventListener("blur", () => {
+            saveEdit();
+        });
+
+        // Prevent input blur before button click fires
+        confirmBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        cancelBtn.addEventListener("mousedown", (e) => e.preventDefault());
+        confirmBtn.addEventListener("click", saveEdit);
+        cancelBtn.addEventListener("click", cancelEdit);
+
+        fields.appendChild(input);
+        fields.appendChild(urlEl);
+        editWrap.appendChild(favWrap);
+        editWrap.appendChild(fields);
+        editActions.appendChild(confirmBtn);
+        editActions.appendChild(cancelBtn);
+
+        li.appendChild(editWrap);
+        li.appendChild(editActions);
+
+        queueMicrotask(() => {
+            input.focus();
+            input.select();
+        });
+        return li;
+    }
+
+    const linkBtn = document.createElement("button");
+    linkBtn.className = "bookmark-link";
+    linkBtn.type = "button";
+    linkBtn.title = `${item.title || item.url}\n${item.url}`;
+    linkBtn.addEventListener("click", () => {
+        chrome.tabs.create({ url: item.url });
+    });
+
+    const meta = document.createElement("span");
+    meta.className = "bookmark-meta";
+
+    const titleEl = document.createElement("span");
+    titleEl.className = "bookmark-title";
+    titleEl.textContent = item.title || item.url;
+
+    const urlEl = document.createElement("span");
+    urlEl.className = "bookmark-url";
+    urlEl.textContent = item.url.replace(/^https?:\/\//, "");
+
+    meta.appendChild(titleEl);
+    meta.appendChild(urlEl);
+    linkBtn.appendChild(favWrap);
+    linkBtn.appendChild(meta);
+
+    const actions = document.createElement("div");
+    actions.className = "bookmark-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "edit-btn";
+    editBtn.type = "button";
+    editBtn.title = "Edit title";
+    editBtn.setAttribute("aria-label", `Edit title for ${item.title || item.url}`);
+    editBtn.innerHTML = EDIT_ICON_SVG;
+    editBtn.addEventListener("click", () => {
+        editingUrl = item.url;
+        updateSyncButtonState();
+        renderBookmarks();
+    });
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.className = "delete-btn";
+    deleteBtn.type = "button";
+    deleteBtn.title = "Delete bookmark";
+    deleteBtn.setAttribute("aria-label", `Remove ${item.title || item.url}`);
+    deleteBtn.textContent = "×";
+    deleteBtn.addEventListener("click", () => {
+        deleteBookmarkWithUndo(item);
+    });
+
+    const pinBtn = document.createElement("button");
+    pinBtn.className = isPinned ? "pin-btn pinned" : "pin-btn";
+    pinBtn.type = "button";
+    pinBtn.title = isPinned ? "Unpin bookmark" : "Pin bookmark";
+    pinBtn.setAttribute("aria-label", `${isPinned ? "Unpin" : "Pin"} ${item.title || item.url}`);
+    pinBtn.setAttribute("aria-pressed", String(isPinned));
+    pinBtn.innerHTML = isPinned ? PIN_FILLED_ICON_SVG : PIN_ICON_SVG;
+    pinBtn.addEventListener("click", () => {
+        togglePinBookmark(item);
+    });
+
+    actions.appendChild(editBtn);
+    actions.appendChild(deleteBtn);
+    actions.appendChild(pinBtn);
+
+    li.appendChild(linkBtn);
+    li.appendChild(actions);
+    return li;
+}
+
 function renderBookmarks() {
     const query = searchInput.value.trim().toLowerCase();
     const filtered = query
@@ -588,16 +831,26 @@ function renderBookmarks() {
         )
         : allBookmarks;
 
+    const pinned = filtered
+        .filter((item) => Boolean(item.pinnedAt))
+        .sort((a, b) => (b.pinnedAt - a.pinnedAt) || ((b.createdAt || 0) - (a.createdAt || 0)));
+    const saved = filtered.filter((item) => !item.pinnedAt);
+
+    pinnedList.innerHTML = "";
     bookmarkList.innerHTML = "";
     updateBookmarkCount(filtered.length);
 
     if (allBookmarks.length === 0) {
+        pinnedSection.hidden = true;
+        savedSection.hidden = true;
         emptyState.hidden = false;
         emptyState.textContent = "No bookmarks yet.";
         return;
     }
 
     if (filtered.length === 0) {
+        pinnedSection.hidden = true;
+        savedSection.hidden = true;
         emptyState.hidden = false;
         emptyState.textContent = "No matching bookmarks.";
         return;
@@ -605,155 +858,26 @@ function renderBookmarks() {
 
     emptyState.hidden = true;
 
-    for (const item of filtered) {
-        const li = document.createElement("li");
-        const isEditing = editingUrl !== null && normalizeUrl(editingUrl) === normalizeUrl(item.url);
-        li.className = isEditing ? "bookmark-item editing" : "bookmark-item";
+    const hasPinned = pinned.length > 0;
+    const hasSaved = saved.length > 0;
 
-        const favWrap = createFaviconElement(item.favIconUrl);
-
-        if (isEditing) {
-            const editWrap = document.createElement("div");
-            editWrap.className = "bookmark-edit-wrap";
-
-            const fields = document.createElement("div");
-            fields.className = "bookmark-edit-fields";
-
-            const input = document.createElement("input");
-            input.className = "bookmark-edit-input";
-            input.type = "text";
-            input.value = item.title || item.url;
-            input.setAttribute("aria-label", "Edit bookmark title");
-
-            const urlEl = document.createElement("span");
-            urlEl.className = "bookmark-url";
-            urlEl.textContent = item.url.replace(/^https?:\/\//, "");
-
-            const editActions = document.createElement("div");
-            editActions.className = "bookmark-edit-actions";
-
-            const confirmBtn = document.createElement("button");
-            confirmBtn.className = "icon-btn confirm-btn";
-            confirmBtn.type = "button";
-            confirmBtn.title = "Save title";
-            confirmBtn.setAttribute("aria-label", "Save title");
-            confirmBtn.textContent = "✓";
-
-            const cancelBtn = document.createElement("button");
-            cancelBtn.className = "icon-btn cancel-btn";
-            cancelBtn.type = "button";
-            cancelBtn.title = "Cancel edit";
-            cancelBtn.setAttribute("aria-label", "Cancel edit");
-            cancelBtn.textContent = "×";
-
-            let finalized = false;
-            const saveEdit = () => {
-                if (finalized) return;
-                finalized = true;
-                commitTitleEdit(item, input.value);
-            };
-            const cancelEdit = () => {
-                if (finalized) return;
-                finalized = true;
-                editingUrl = null;
-                updateSyncButtonState();
-                renderBookmarks();
-            };
-
-            input.addEventListener("keydown", (e) => {
-                if (e.key === "Enter") {
-                    e.preventDefault();
-                    saveEdit();
-                } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cancelEdit();
-                }
-            });
-
-            input.addEventListener("blur", () => {
-                saveEdit();
-            });
-
-            // Prevent input blur before button click fires
-            confirmBtn.addEventListener("mousedown", (e) => e.preventDefault());
-            cancelBtn.addEventListener("mousedown", (e) => e.preventDefault());
-            confirmBtn.addEventListener("click", saveEdit);
-            cancelBtn.addEventListener("click", cancelEdit);
-
-            fields.appendChild(input);
-            fields.appendChild(urlEl);
-            editWrap.appendChild(favWrap);
-            editWrap.appendChild(fields);
-            editActions.appendChild(confirmBtn);
-            editActions.appendChild(cancelBtn);
-
-            li.appendChild(editWrap);
-            li.appendChild(editActions);
-            bookmarkList.appendChild(li);
-
-            queueMicrotask(() => {
-                input.focus();
-                input.select();
-            });
-            continue;
+    pinnedSection.hidden = !hasPinned;
+    if (hasPinned) {
+        pinnedLabel.textContent = `Pinned (${pinned.length})`;
+        for (const item of pinned) {
+            pinnedList.appendChild(createBookmarkItemElement(item));
         }
+    }
 
-        const linkBtn = document.createElement("button");
-        linkBtn.className = "bookmark-link";
-        linkBtn.type = "button";
-        linkBtn.title = `${item.title || item.url}\n${item.url}`;
-        linkBtn.addEventListener("click", () => {
-            chrome.tabs.create({ url: item.url });
-        });
-
-        const meta = document.createElement("span");
-        meta.className = "bookmark-meta";
-
-        const titleEl = document.createElement("span");
-        titleEl.className = "bookmark-title";
-        titleEl.textContent = item.title || item.url;
-
-        const urlEl = document.createElement("span");
-        urlEl.className = "bookmark-url";
-        urlEl.textContent = item.url.replace(/^https?:\/\//, "");
-
-        meta.appendChild(titleEl);
-        meta.appendChild(urlEl);
-        linkBtn.appendChild(favWrap);
-        linkBtn.appendChild(meta);
-
-        const actions = document.createElement("div");
-        actions.className = "bookmark-actions";
-
-        const editBtn = document.createElement("button");
-        editBtn.className = "edit-btn";
-        editBtn.type = "button";
-        editBtn.title = "Edit title";
-        editBtn.setAttribute("aria-label", `Edit title for ${item.title || item.url}`);
-        editBtn.innerHTML = EDIT_ICON_SVG;
-        editBtn.addEventListener("click", () => {
-            editingUrl = item.url;
-            updateSyncButtonState();
-            renderBookmarks();
-        });
-
-        const deleteBtn = document.createElement("button");
-        deleteBtn.className = "delete-btn";
-        deleteBtn.type = "button";
-        deleteBtn.title = "Delete bookmark";
-        deleteBtn.setAttribute("aria-label", `Remove ${item.title || item.url}`);
-        deleteBtn.textContent = "×";
-        deleteBtn.addEventListener("click", () => {
-            deleteBookmarkWithUndo(item);
-        });
-
-        actions.appendChild(editBtn);
-        actions.appendChild(deleteBtn);
-
-        li.appendChild(linkBtn);
-        li.appendChild(actions);
-        bookmarkList.appendChild(li);
+    savedSection.hidden = !hasSaved;
+    if (hasSaved) {
+        savedLabel.hidden = !hasPinned;
+        if (hasPinned) {
+            savedLabel.textContent = `Saved (${saved.length})`;
+        }
+        for (const item of saved) {
+            bookmarkList.appendChild(createBookmarkItemElement(item));
+        }
     }
 }
 
@@ -798,6 +922,7 @@ signOutBtn.addEventListener("click", async () => {
     allBookmarks = [];
     editingUrl = null;
     isSyncing = false;
+    latestPinTokenByUrl.clear();
     hideToast();
     updateSyncButtonState();
 
@@ -819,6 +944,7 @@ toggleSaveBtn.addEventListener("click", async () => {
             url,
             title: currentTab.title || url,
             favIconUrl: currentTab.favIconUrl || "",
+            pinnedAt: null,
             createdAt: Date.now(),
             updatedAt: Date.now()
         };
