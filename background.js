@@ -30,6 +30,114 @@ const BADGE_COLORS = {
 };
 
 const badgeResetTimers = new Map();
+let refreshPromise = null;
+
+function createAuthExpiredError(message = "Session expired — please sign in again.") {
+    const err = new Error(message);
+    err.code = "AUTH_EXPIRED";
+    return err;
+}
+
+async function refreshSession({ failedToken = null } = {}) {
+    if (refreshPromise) return refreshPromise;
+
+    refreshPromise = (async () => {
+        const stored = await chrome.storage.local.get(SESSION_KEY);
+        const session = stored[SESSION_KEY];
+
+        if (!session) {
+            throw createAuthExpiredError();
+        }
+
+        if (failedToken && session.access_token && session.access_token !== failedToken) {
+            return session;
+        }
+
+        if (!session.refresh_token) {
+            await chrome.storage.local.remove([SESSION_KEY, USER_KEY, CACHE_KEY]);
+            throw createAuthExpiredError();
+        }
+
+        const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+            method: "POST",
+            headers: {
+                apikey: SUPABASE_ANON_KEY,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ refresh_token: session.refresh_token })
+        });
+
+        if (res.status === 400 || res.status === 401) {
+            const latest = await chrome.storage.local.get(SESSION_KEY);
+            if (latest[SESSION_KEY]?.refresh_token === session.refresh_token) {
+                await chrome.storage.local.remove([SESSION_KEY, USER_KEY, CACHE_KEY]);
+            }
+            throw createAuthExpiredError();
+        }
+
+        if (!res.ok) {
+            let errText = `Token refresh failed (${res.status})`;
+            try {
+                const data = await res.json();
+                errText = data.error_description || data.message || data.error || errText;
+            } catch (_) { }
+            throw new Error(errText);
+        }
+
+        const data = await res.json();
+        if (!data?.access_token) {
+            throw new Error("Token refresh returned an invalid session.");
+        }
+
+        const latest = await chrome.storage.local.get(SESSION_KEY);
+        const latestSession = latest[SESSION_KEY];
+
+        if (latestSession?.refresh_token === session.refresh_token) {
+            await chrome.storage.local.set({ [SESSION_KEY]: data });
+            return data;
+        }
+
+        if (latestSession?.access_token) {
+            return latestSession;
+        }
+
+        throw createAuthExpiredError();
+    })();
+
+    try {
+        return await refreshPromise;
+    } finally {
+        refreshPromise = null;
+    }
+}
+
+async function fetchWithAuth(url, options = {}) {
+    const stored = await chrome.storage.local.get(SESSION_KEY);
+    const session = stored[SESSION_KEY];
+    if (!session?.access_token) {
+        throw createAuthExpiredError();
+    }
+
+    const buildHeaders = (accessToken) => ({
+        ...(options.headers || {}),
+        Authorization: `Bearer ${accessToken}`
+    });
+
+    const res = await fetch(url, {
+        ...options,
+        headers: buildHeaders(session.access_token)
+    });
+
+    if (res.status !== 401) {
+        return res;
+    }
+
+    const refreshedSession = await refreshSession({ failedToken: session.access_token });
+    return fetch(url, {
+        ...options,
+        headers: buildHeaders(refreshedSession.access_token)
+    });
+}
 
 function normalizeUrl(url = "") {
     return url.trim();
@@ -187,16 +295,15 @@ async function cacheSavedBookmark(row) {
     await chrome.storage.local.set({ [CACHE_KEY]: nextCache });
 }
 
-async function fetchAndCacheExistingBookmark(session, user, normalizedUrl) {
+async function fetchAndCacheExistingBookmark(user, normalizedUrl) {
     try {
-        const res = await fetch(
+        const res = await fetchWithAuth(
             `${SUPABASE_URL}/rest/v1/bookmarks?user_id=eq.${encodeURIComponent(user.id)}&url=eq.${encodeURIComponent(normalizedUrl)}&select=*&limit=1`,
             {
                 method: "GET",
                 headers: {
                     apikey: SUPABASE_ANON_KEY,
-                    "Accept-Profile": "qbm",
-                    Authorization: `Bearer ${session.access_token}`
+                    "Accept-Profile": "qbm"
                 }
             }
         );
@@ -244,7 +351,7 @@ async function saveBookmarkBackground({ url, title, favIconUrl = "", tabId }) {
     };
 
     try {
-        const res = await fetch(
+        const res = await fetchWithAuth(
             `${SUPABASE_URL}/rest/v1/bookmarks?on_conflict=user_id,url`,
             {
                 method: "POST",
@@ -252,7 +359,6 @@ async function saveBookmarkBackground({ url, title, favIconUrl = "", tabId }) {
                     apikey: SUPABASE_ANON_KEY,
                     "Content-Type": "application/json",
                     "Content-Profile": "qbm",
-                    Authorization: `Bearer ${session.access_token}`,
                     Prefer: "resolution=ignore-duplicates,return=representation"
                 },
                 body: JSON.stringify([entry])
@@ -283,9 +389,14 @@ async function saveBookmarkBackground({ url, title, favIconUrl = "", tabId }) {
             flashBadge("✓", BADGE_COLORS.saved, "Saved to Quick Bookmarks", tabId);
         } else {
             flashBadge("•", BADGE_COLORS.exists, "Already saved in Quick Bookmarks", tabId);
-            await fetchAndCacheExistingBookmark(session, user, normalizedUrl);
+            await fetchAndCacheExistingBookmark(user, normalizedUrl);
         }
-    } catch (_) {
+    } catch (err) {
+        if (err?.code === "AUTH_EXPIRED") {
+            flashBadge("!", BADGE_COLORS.error, "Session expired — sign in to save", tabId);
+            await tryOpenPopup();
+            return;
+        }
         flashBadge("!", BADGE_COLORS.error, "Save failed — check connection", tabId);
     }
 }
@@ -429,5 +540,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
             .then((result) => sendResponse({ ok: true, ...result }))
             .catch((err) => sendResponse({ ok: false, error: err.message }));
         return true; // keep message channel open for async response
+    }
+
+    if (message?.type === "REFRESH_SESSION") {
+        refreshSession({ failedToken: message.failedToken || null })
+            .then((session) => sendResponse({ ok: true, session }))
+            .catch((err) => sendResponse({ ok: false, error: err.message, code: err.code }));
+        return true;
     }
 });

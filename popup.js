@@ -203,24 +203,76 @@ function removeCachedGoogleToken(token) {
     });
 }
 
+function isAuthExpiredError(err) {
+    return err?.code === "AUTH_EXPIRED";
+}
+
+function clearLocalSessionState() {
+    currentSession = null;
+    currentUser = null;
+    allBookmarks = [];
+    editingUrl = null;
+    isSyncing = false;
+    latestPinTokenByUrl.clear();
+    hideToast();
+    updateSyncButtonState();
+    showSyncError("");
+}
+
+async function handleAuthExpired(message = "Your session expired — please sign in again.") {
+    clearLocalSessionState();
+    showAuthError(message);
+    showAuthView();
+    await chrome.storage.local.remove([SESSION_KEY, USER_KEY, CACHE_KEY]);
+}
+
+async function requestSessionRefresh(failedToken = null) {
+    const response = await chrome.runtime.sendMessage({
+        type: "REFRESH_SESSION",
+        failedToken
+    });
+
+    if (!response?.ok) {
+        const err = new Error(response?.error || "Session refresh failed.");
+        if (response?.code) err.code = response.code;
+        throw err;
+    }
+
+    currentSession = response.session;
+    return response.session;
+}
+
 async function supabaseRequest(path, options = {}) {
     const token = currentSession?.access_token;
     const method = (options.method || "GET").toUpperCase();
 
-    const headers = {
-        apikey: SUPABASE_ANON_KEY,
-        "Content-Type": "application/json",
-        ...(method === "GET" || method === "HEAD"
-            ? { "Accept-Profile": "qbm" }
-            : { "Content-Profile": "qbm" }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(options.headers || {})
-    };
+    const makeRequest = (accessToken) =>
+        fetch(`${SUPABASE_URL}${path}`, {
+            ...options,
+            headers: {
+                apikey: SUPABASE_ANON_KEY,
+                "Content-Type": "application/json",
+                ...(method === "GET" || method === "HEAD"
+                    ? { "Accept-Profile": "qbm" }
+                    : { "Content-Profile": "qbm" }),
+                ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+                ...(options.headers || {})
+            }
+        });
 
-    const res = await fetch(`${SUPABASE_URL}${path}`, {
-        ...options,
-        headers
-    });
+    let res = await makeRequest(token);
+
+    if (res.status === 401 && token) {
+        try {
+            const refreshed = await requestSessionRefresh(token);
+            res = await makeRequest(refreshed.access_token);
+        } catch (err) {
+            if (isAuthExpiredError(err)) {
+                await handleAuthExpired(err.message);
+            }
+            throw err;
+        }
+    }
 
     if (!res.ok) {
         let errText = `Sync error (${res.status})`;
@@ -293,6 +345,7 @@ async function syncFromCloud({ manual = false } = {}) {
             showToast("Synced", { variant: "success", duration: TOAST_DURATION.success });
         }
     } catch (err) {
+        if (isAuthExpiredError(err)) return;
         showSyncError(`Offline / sync failed: ${err.message}`);
         if (manual) {
             showToast(`Sync failed: ${err.message}`, { variant: "error", duration: TOAST_DURATION.error });
@@ -387,6 +440,7 @@ async function togglePinBookmark(item) {
             duration: TOAST_DURATION.success
         });
     } catch (err) {
+        if (isAuthExpiredError(err)) return;
         if (latestPinTokenByUrl.get(targetUrl) !== token) return;
         allBookmarks = allBookmarks.map((b) =>
             normalizeUrl(b.url) === targetUrl
@@ -424,6 +478,7 @@ async function undoDeleteBookmark(deletedItem, token, pendingDeletePromise) {
     try {
         showSyncError("");
         await pendingDeletePromise.catch(() => { });
+        if (!currentSession?.access_token || !currentUser?.id) return;
         const saved = await upsertBookmarkCloud(deletedItem);
         const targetUrl = normalizeUrl(deletedItem.url);
         allBookmarks = allBookmarks.map((b) =>
@@ -433,6 +488,7 @@ async function undoDeleteBookmark(deletedItem, token, pendingDeletePromise) {
         await saveCache();
         showToast("Bookmark restored", { variant: "success", duration: TOAST_DURATION.success });
     } catch (err) {
+        if (isAuthExpiredError(err)) return;
         const targetUrl = normalizeUrl(deletedItem.url);
         allBookmarks = allBookmarks.filter((b) => normalizeUrl(b.url) !== targetUrl);
         await saveCache();
@@ -472,7 +528,7 @@ async function deleteBookmarkWithUndo(item) {
         showSyncError("");
         await deletePromise;
     } catch (err) {
-        if (undoneDeleteTokens.has(token)) return;
+        if (isAuthExpiredError(err) || undoneDeleteTokens.has(token)) return;
         restoreBookmarkLocal(deletedItem);
         await saveCache();
         updateSaveButton();
@@ -512,6 +568,7 @@ async function commitTitleEdit(item, rawTitle) {
         await saveCache();
         showToast("Title updated", { variant: "success", duration: TOAST_DURATION.success });
     } catch (err) {
+        if (isAuthExpiredError(err)) return;
         allBookmarks = allBookmarks.map((b) =>
             normalizeUrl(b.url) === targetUrl
                 ? { ...b, title: prevTitle, updatedAt: prevUpdatedAt }
@@ -917,18 +974,10 @@ signOutBtn.addEventListener("click", async () => {
         await removeCachedGoogleToken(token);
     } catch (_) { }
 
-    currentSession = null;
-    currentUser = null;
-    allBookmarks = [];
-    editingUrl = null;
-    isSyncing = false;
-    latestPinTokenByUrl.clear();
-    hideToast();
-    updateSyncButtonState();
-
-    await chrome.storage.local.remove([SESSION_KEY, USER_KEY, CACHE_KEY]);
-    showSyncError("");
+    clearLocalSessionState();
+    showAuthError("");
     showAuthView();
+    await chrome.storage.local.remove([SESSION_KEY, USER_KEY, CACHE_KEY]);
 });
 
 toggleSaveBtn.addEventListener("click", async () => {
@@ -959,6 +1008,7 @@ toggleSaveBtn.addEventListener("click", async () => {
             allBookmarks = allBookmarks.map((b) => (normalizeUrl(b.url) === url ? saved : b));
             await saveCache();
         } catch (err) {
+            if (isAuthExpiredError(err)) return;
             showSyncError(`Save sync failed: ${err.message}`);
         }
     }
@@ -1025,6 +1075,16 @@ searchInput.addEventListener("input", () => {
         updateSyncButtonState();
     }
     renderBookmarks();
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName !== "local") return;
+    if (changes[SESSION_KEY]) {
+        currentSession = changes[SESSION_KEY].newValue || null;
+    }
+    if (changes[USER_KEY]) {
+        currentUser = changes[USER_KEY].newValue || null;
+    }
 });
 
 (async function init() {
