@@ -27,6 +27,7 @@ const userInitial = document.getElementById("userInitial");
 const userEmail = document.getElementById("userEmail");
 const signOutBtn = document.getElementById("signOutBtn");
 const toggleSaveBtn = document.getElementById("toggleSaveBtn");
+const shortcutHint = document.getElementById("shortcutHint");
 const statusHint = document.getElementById("statusHint");
 const syncError = document.getElementById("syncError");
 const searchInput = document.getElementById("searchInput");
@@ -37,6 +38,8 @@ let currentTab = null;
 let currentSession = null;
 let currentUser = null;
 let allBookmarks = [];
+let saveShortcut = "";
+let openShortcut = "";
 
 function normalizeUrl(url = "") {
     return url.trim();
@@ -228,6 +231,7 @@ function updateSaveButton() {
         toggleSaveBtn.disabled = true;
         toggleSaveBtn.classList.remove("saved");
         toggleSaveBtn.textContent = "Save this page";
+        toggleSaveBtn.title = "";
         statusHint.hidden = false;
         statusHint.textContent = "Can't bookmark internal pages";
         return;
@@ -239,10 +243,62 @@ function updateSaveButton() {
     if (isCurrentPageSaved()) {
         toggleSaveBtn.classList.add("saved");
         toggleSaveBtn.textContent = "Saved ✓ — Remove";
+        toggleSaveBtn.title = "Remove this page from Quick Bookmarks";
     } else {
         toggleSaveBtn.classList.remove("saved");
         toggleSaveBtn.textContent = "Save this page";
+        toggleSaveBtn.title = saveShortcut ? `Save this page (${saveShortcut})` : "Save this page";
     }
+}
+
+function renderShortcutHint() {
+    shortcutHint.innerHTML = "";
+    const parts = [];
+    if (saveShortcut) parts.push({ label: "Save", key: saveShortcut });
+    if (openShortcut) parts.push({ label: "Open", key: openShortcut });
+
+    if (parts.length === 0) {
+        shortcutHint.hidden = true;
+        return;
+    }
+
+    parts.forEach((part, index) => {
+        if (index > 0) {
+            const sep = document.createElement("span");
+            sep.className = "shortcut-hint-sep";
+            sep.setAttribute("aria-hidden", "true");
+            sep.textContent = "·";
+            shortcutHint.appendChild(sep);
+        }
+
+        const item = document.createElement("span");
+        item.className = "shortcut-hint-item";
+
+        const label = document.createElement("span");
+        label.textContent = part.label;
+
+        const kbd = document.createElement("kbd");
+        kbd.textContent = part.key;
+
+        item.appendChild(label);
+        item.appendChild(kbd);
+        shortcutHint.appendChild(item);
+    });
+
+    shortcutHint.hidden = false;
+}
+
+async function loadShortcuts() {
+    if (!chrome.commands?.getAll) return;
+    try {
+        const commands = await chrome.commands.getAll();
+        const saveCmd = commands.find((c) => c.name === "save-current-page");
+        const openCmd = commands.find((c) => c.name === "_execute_action");
+        saveShortcut = saveCmd?.shortcut || "";
+        openShortcut = openCmd?.shortcut || "";
+        renderShortcutHint();
+        updateSaveButton();
+    } catch (_) { }
 }
 
 function createFaviconElement(favIconUrl) {
@@ -438,6 +494,7 @@ searchInput.addEventListener("input", renderBookmarks);
 (async function init() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     currentTab = tab || null;
+    loadShortcuts();
 
     const stored = await chrome.storage.local.get([SESSION_KEY, USER_KEY, CACHE_KEY]);
     currentSession = stored[SESSION_KEY] || null;

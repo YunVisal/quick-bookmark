@@ -232,6 +232,38 @@ body {
     text-align: center;
 }
 
+.shortcut-hint {
+    margin-top: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    line-height: 1.2;
+}
+
+.shortcut-hint-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.shortcut-hint-sep {
+    color: var(--border);
+}
+
+.shortcut-hint kbd {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 500;
+}
+
 .inline-error {
     margin-top: 8px;
     padding: 6px 8px;
@@ -294,7 +326,7 @@ body {
 /* Bookmark List */
 main {
     overflow-y: auto;
-    max-height: 330px;
+    max-height: 318px;
     padding: 4px 8px 8px;
 }
 
